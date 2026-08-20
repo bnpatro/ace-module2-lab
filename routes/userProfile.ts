@@ -21,6 +21,41 @@ function favicon () {
   return utils.extractFilename(config.get('application.favicon'))
 }
 
+function isSafeCode (code: string): boolean {
+  if (!code || code.length > 200) {
+    return false
+  }
+
+  const singleQuoteStringRegex = /^'([^'\\]|\\.)*'$/
+  const doubleQuoteStringRegex = /^"([^"\\]|\\.)*"$/
+  const backtickStringRegex = /^`([^`\\$]|\$(?!{)|\\.)*`$/
+  const numericRegex = /^-?\d+(\.\d+)?$/
+  const booleanNullRegex = /^(true|false|null)$/
+
+  if (
+    singleQuoteStringRegex.test(code) ||
+    doubleQuoteStringRegex.test(code) ||
+    backtickStringRegex.test(code) ||
+    numericRegex.test(code) ||
+    booleanNullRegex.test(code)
+  ) {
+    const lower = code.toLowerCase()
+    const forbidden = [
+      'prototype', '__proto__', 'constructor', 'process', 'global', 'require',
+      'exec', 'spawn', 'child_process', 'mainmodule', 'reflect', 'proxy',
+      'function', 'eval', 'import', 'vm'
+    ]
+    for (const word of forbidden) {
+      if (lower.includes(word)) {
+        return false
+      }
+    }
+    return true
+  }
+
+  return false
+}
+
 export function getUserProfile () {
   return async (req: Request, res: Response, next: NextFunction) => {
     let template: string
@@ -55,15 +90,15 @@ export function getUserProfile () {
       req.app.locals.abused_ssti_bug = true
       const code = username?.substring(2, username.length - 1)
       try {
-        if (!code) {
-          throw new Error('Username is null')
+        if (!code || !isSafeCode(code)) {
+          throw new Error('Blocked unsafe execution')
         }
         username = eval(code) // eslint-disable-line no-eval
       } catch (err) {
-        username = '\\' + username
+        username = '\\\\' + username
       }
     } else {
-      username = '\\' + username
+      username = '\\\\' + username
     }
 
     const themeKey = config.get<string>('application.theme') as keyof typeof themes

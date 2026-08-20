@@ -13,10 +13,81 @@ import { challenges } from '../data/datacache'
 import * as security from '../lib/insecurity'
 import * as utils from '../lib/utils'
 
+function isDangerousScript (script: string): boolean {
+  if (
+    script.includes('[') ||
+    script.includes(']') ||
+    script.includes('\\') ||
+    script.includes('`') ||
+    script.includes('$')
+  ) {
+    return true
+  }
+
+  const forbiddenPatterns = [
+    /\bconstructor\b/,
+    /\bprototype\b/,
+    /\b__proto__\b/,
+    /\bprocess\b/,
+    /\bglobal\b/,
+    /\brequire\b/,
+    /\bexec\b/,
+    /\bspawn\b/,
+    /\bchild_process\b/,
+    /\bmainModule\b/,
+    /\bReflect\b/,
+    /\bProxy\b/,
+    /\bgetPrototypeOf\b/,
+    /\bsetPrototypeOf\b/,
+    /\bdefineProperty\b/,
+    /\bdefineProperties\b/,
+    /\bgetOwnProperty\b/,
+    /\bFunction\b/,
+    /\beval\b/
+  ]
+
+  for (const pattern of forbiddenPatterns) {
+    if (pattern.test(script)) {
+      return true
+    }
+  }
+
+  return false
+}
+
+function containsDangerousScript (value: any): boolean {
+  if (typeof value === 'string') {
+    return isDangerousScript(value)
+  }
+  if (Array.isArray(value)) {
+    return value.some(containsDangerousScript)
+  }
+  if (typeof value === 'object' && value !== null) {
+    return Object.values(value).some(containsDangerousScript)
+  }
+  return false
+}
+
 export function b2bOrder () {
   return ({ body }: Request, res: Response, next: NextFunction) => {
     if (utils.isChallengeEnabled(challenges.rceChallenge) || utils.isChallengeEnabled(challenges.rceOccupyChallenge)) {
       const orderLinesData = body.orderLinesData || ''
+
+      let isSafe = false
+      if (typeof orderLinesData === 'object' && orderLinesData !== null) {
+        isSafe = true
+      } else if (typeof orderLinesData === 'string') {
+        try {
+          JSON.parse(orderLinesData)
+          isSafe = true
+        } catch (err) {}
+      }
+
+      if (!isSafe && containsDangerousScript(orderLinesData)) {
+        next(new Error('Blocked dangerous script execution'))
+        return
+      }
+
       try {
         const sandbox = { safeEval, orderLinesData }
         vm.createContext(sandbox)
